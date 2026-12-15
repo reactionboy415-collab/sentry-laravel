@@ -6,6 +6,7 @@ use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Http\Client\Events\ConnectionFailed;
 use Illuminate\Http\Client\Events\ResponseReceived;
+use Laravel\Ai\Events\ClassificationFailed;
 use Laravel\Ai\Events\Classified;
 use Laravel\Ai\Events\Classifying;
 use Laravel\Ai\Events\ProviderFailedOver;
@@ -52,7 +53,11 @@ class ClassificationIntegration extends Feature
         $events->listen(Classifying::class, [$this, 'handleClassifyingForTracing']);
         $events->listen(Classified::class, [$this, 'handleClassifiedForTracing']);
 
-        // laravel/ai dispatches no event for a failed classification, so detect failures from the provider's HTTP response.
+        if (class_exists(ClassificationFailed::class)) {
+            $events->listen(ClassificationFailed::class, [$this, 'handleClassificationFailedForTracing']);
+        }
+
+        // Before laravel/ai 1.6.0, no event was dispatched for a failed classification, so we detect failures from the provider's HTTP response.
         // These run after the HTTP client integration's listeners, which restore the evaluate span as the current span.
         $events->listen(ResponseReceived::class, [$this, 'handleHttpResponseReceived']);
         $events->listen(ConnectionFailed::class, [$this, 'handleHttpConnectionFailed']);
@@ -120,6 +125,11 @@ class ClassificationIntegration extends Feature
         $classification->span->setData($data->toArray());
         $classification->finishSpan(SpanStatus::ok());
         $classification->restoreParentSpan();
+    }
+
+    public function handleClassificationFailedForTracing(ClassificationFailed $event): void
+    {
+        $this->finishFailedClassification($event->invocationId, SpanStatus::internalError());
     }
 
     public function handleHttpResponseReceived(ResponseReceived $event): void
